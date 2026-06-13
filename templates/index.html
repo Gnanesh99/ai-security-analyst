@@ -1,0 +1,1927 @@
+<!DOCTYPE html>
+<!--
+  templates/index.html
+  AI Security Analyst Agent — v0 Frontend
+
+  SERVED BY:
+    Flask via app.py — add this route to app.py to serve it:
+      @app.route("/ui")
+      def ui():
+          return render_template("index.html")
+
+  WHAT THIS FILE DOES:
+    1. Provides a textarea for pasting raw email / URL / log input.
+    2. On "Analyse" click, POSTs to /analyze via fetch().
+    3. Parses the JSON response and renders a structured threat report.
+    4. All styling and scripting are self-contained in this single file.
+
+  STRUCTURE:
+    <head>   — fonts, CSS custom properties, all styles
+    <body>   — page shell: header, form, results panel
+    <script> — fetch logic, DOM manipulation, helper functions
+-->
+
+<html lang="en">
+
+<!-- ═══════════════════════════════════════════════════════════════════════════
+     HEAD — meta, fonts, all CSS
+     ═══════════════════════════════════════════════════════════════════════════ -->
+<head>
+
+  <!-- ── Meta ──────────────────────────────────────────────────────────────── -->
+
+  <meta charset="UTF-8">
+  <!--
+    UTF-8 tells the browser how to decode text bytes.
+    Without this, non-ASCII characters (em-dashes, unicode icons) may render
+    as garbage on some systems.
+  -->
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!--
+    Makes the page responsive on mobile.
+    width=device-width  → use the device's actual pixel width, not 980px.
+    initial-scale=1.0   → don't zoom in or out on first load.
+  -->
+
+  <title>Security Analyst Agent</title>
+
+  <!-- ── Fonts (Google Fonts CDN) ──────────────────────────────────────────── -->
+  <!--
+    Two typefaces:
+      Inter          — clean sans-serif for labels, UI chrome, body copy.
+      JetBrains Mono — monospace for the textarea and all data values.
+                       Signals "this is a tool built for people who read logs."
+    preconnect hints tell the browser to open the TCP connection to
+    fonts.googleapis.com early, reducing perceived load time.
+  -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap"
+    rel="stylesheet"
+  >
+
+  <!-- ── CSS ───────────────────────────────────────────────────────────────── -->
+  <style>
+
+    /* ── SECTION A: Design tokens (CSS custom properties) ──────────────────────
+       All colour, spacing, and type decisions live here as named variables.
+       Changing the palette means editing this block only — nothing else.
+    ─────────────────────────────────────────────────────────────────────────── */
+    :root {
+
+      /* Colour palette ─ dark terminal theme */
+      --bg-page:      #0d0f14;   /* Near-black page background                  */
+      --bg-card:      #13161e;   /* Slightly lighter surface for result card     */
+      --bg-input:     #0a0c10;   /* Darker than page — textarea feels recessed   */
+      --border:       #252933;   /* Subtle dividers and input borders            */
+      --border-focus: #f5a623;   /* Amber — the page's single accent colour      */
+
+      /* Text */
+      --text-primary:   #e8eaf0; /* Near-white — headings, labels                */
+      --text-secondary: #8b91a0; /* Muted — supporting copy, hints               */
+      --text-mono:      #c8cdd8; /* Slightly cooler for monospace data values     */
+
+      /* Accent */
+      --amber:  #f5a623;         /* Amber — used for the button, focus rings,    */
+                                 /* and active borders. Evokes radar/alert UIs.  */
+      --amber-dark: #c8831a;     /* Darker amber for button hover state          */
+
+      /* Risk label colours — used to colour-code the verdict badge */
+      --risk-low:      #4ade80;  /* Green  */
+      --risk-medium:   #fbbf24;  /* Yellow */
+      --risk-high:     #f87171;  /* Red    */
+      --risk-critical: #ff3b3b;  /* Bright red — also gets a pulse animation     */
+
+      /* Spacing scale — all spacing is a multiple of 8px for visual rhythm */
+      --sp-1: 8px;
+      --sp-2: 16px;
+      --sp-3: 24px;
+      --sp-4: 32px;
+      --sp-6: 48px;
+
+      /* Typography */
+      --font-ui:   'Inter', system-ui, sans-serif;
+      --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+
+      /* Layout */
+      --max-width: 720px;     /* Single-column centred layout                   */
+      --radius:    4px;       /* Minimal rounding — tools feel precise, not soft */
+    }
+
+    /* ── SECTION B: Reset and base styles ──────────────────────────────────────
+       Normalise browser defaults to a predictable baseline.
+    ─────────────────────────────────────────────────────────────────────────── */
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      /*
+        border-box means padding and border are included in an element's
+        stated width/height.  The browser default (content-box) excludes them,
+        which causes layout surprises when adding borders to sized elements.
+      */
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      font-size: 16px;          /* Sets the rem base — 1rem = 16px everywhere   */
+      scroll-behavior: smooth;  /* Smooth scrolling to anchors                  */
+    }
+
+    body {
+      font-family:      var(--font-ui);
+      background-color: var(--bg-page);
+      color:            var(--text-primary);
+      line-height:      1.6;
+      /*
+        line-height 1.6 (unitless — scales with font size) is comfortable for
+        analytical reading. 1.4 feels dense; 2.0 feels airy/editorial.
+      */
+      min-height: 100vh;        /* Body fills at least the full viewport height  */
+      padding:    var(--sp-4) var(--sp-2);
+      /*
+        Vertical padding so content doesn't hug the top/bottom edges on short
+        screens. Horizontal padding for narrow mobile viewports.
+      */
+    }
+
+    /* ── SECTION C: Layout shell ───────────────────────────────────────────────
+       Single centred column with a max-width constraint.
+    ─────────────────────────────────────────────────────────────────────────── */
+
+    .page-wrapper {
+      max-width:  var(--max-width);
+      margin:     0 auto;
+      /*
+        margin: 0 auto horizontally centres a block element when it has a
+        max-width set. The top/bottom margin is handled by body padding.
+      */
+    }
+
+    /* ── SECTION D: Header ─────────────────────────────────────────────────────
+       The first thing the analyst sees — identification, not decoration.
+    ─────────────────────────────────────────────────────────────────────────── */
+
+    .site-header {
+      margin-bottom: var(--sp-4);
+      padding-bottom: var(--sp-3);
+      border-bottom: 1px solid var(--border);
+      /*
+        A hairline rule under the header creates a strong visual separation
+        between the tool identity and the work area. One rule, not a card.
+      */
+    }
+
+    .site-header .eyebrow {
+      font-family:    var(--font-mono);
+      font-size:      0.7rem;
+      letter-spacing: 0.15em;
+      /*
+        Wide letter-spacing on small monospace text reads like a terminal
+        system label — e.g. "SYS:: ANALYST_AGENT v0"
+      */
+      color:          var(--amber);
+      text-transform: uppercase;
+      margin-bottom:  var(--sp-1);
+    }
+
+    .site-header h1 {
+      font-size:   1.6rem;
+      font-weight: 600;
+      color:       var(--text-primary);
+      line-height: 1.2;
+    }
+
+    .site-header .subtitle {
+      font-size:  0.85rem;
+      color:      var(--text-secondary);
+      margin-top: 6px;
+    }
+
+    /* ── SECTION E: Input form ─────────────────────────────────────────────────
+       The textarea is the hero element — it should feel large and inviting.
+    ─────────────────────────────────────────────────────────────────────────── */
+
+    .input-section {
+      margin-bottom: var(--sp-3);
+    }
+
+    .input-label {
+      display:       block;         /* Makes the label occupy its own line      */
+      font-size:     0.8rem;
+      font-weight:   500;
+      color:         var(--text-secondary);
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      margin-bottom: var(--sp-1);
+    }
+
+    #input-textarea {
+      width:        100%;
+      height:       220px;
+      padding:      var(--sp-2);
+      background:   var(--bg-input);
+      color:        var(--text-mono);
+      font-family:  var(--font-mono);
+      font-size:    0.85rem;
+      line-height:  1.7;
+      border:       1px solid var(--border);
+      border-radius: var(--radius);
+      resize:       vertical;
+      /*
+        resize: vertical lets analysts drag the textarea taller for long log
+        blocks, but prevents horizontal resizing which would break the layout.
+      */
+      outline:      none;
+      /*
+        We remove the browser's default blue focus outline so we can replace
+        it with a custom amber ring below. Never remove outline without
+        providing an alternative — keyboard accessibility depends on it.
+      */
+      transition: border-color 0.15s ease;
+      /*
+        Smooth transition on border colour when the user focuses the textarea.
+      */
+    }
+
+    #input-textarea:focus {
+      border-color: var(--border-focus);
+      /*
+        Amber border on focus — visible keyboard indicator, matches the accent.
+      */
+    }
+
+    #input-textarea::placeholder {
+      color:      var(--text-secondary);
+      opacity:    0.5;
+      font-style: italic;
+    }
+
+    /* ── SECTION F: Analyse button ─────────────────────────────────────────────
+       The primary action — amber, full-width, monospace label.
+    ─────────────────────────────────────────────────────────────────────────── */
+
+    #analyse-btn {
+      display:         block;
+      width:           100%;
+      padding:         14px var(--sp-3);
+      background:      var(--amber);
+      color:           #0d0f14;       /* Dark text on amber — high contrast      */
+      font-family:     var(--font-mono);
+      font-size:       0.9rem;
+      font-weight:     600;
+      letter-spacing:  0.08em;
+      text-transform:  uppercase;
+      border:          none;
+      border-radius:   var(--radius);
+      cursor:          pointer;
+      transition:      background 0.15s ease, transform 0.1s ease;
+      /*
+        Two transitions: background smoothly darkens on hover;
+        transform gives a subtle press-down feel on click.
+      */
+    }
+
+    #analyse-btn:hover {
+      background: var(--amber-dark);
+    }
+
+    #analyse-btn:active {
+      transform: translateY(1px);
+      /*
+        Moves the button 1px down on click — a micro-interaction that confirms
+        the click was registered, even before the network response arrives.
+      */
+    }
+
+    #analyse-btn:disabled {
+      opacity: 0.5;
+      cursor:  not-allowed;
+      /*
+        Disabled during fetch so the analyst can't submit twice while waiting.
+      */
+    }
+
+    #analyse-btn:focus-visible {
+      outline: 2px solid var(--amber);
+      outline-offset: 3px;
+      /*
+        focus-visible only shows the ring when the user navigates with a
+        keyboard — it won't appear for mouse clicks, which is the modern
+        accessible pattern.
+      */
+    }
+
+    /* ── SECTION G: Result card ────────────────────────────────────────────────
+       Hidden until a response arrives. Fades in on reveal.
+    ─────────────────────────────────────────────────────────────────────────── */
+
+    #result-card {
+      margin-top:     var(--sp-3);
+      background:     var(--bg-card);
+      border:         1px solid var(--border);
+      border-radius:  var(--radius);
+      overflow:       hidden; /* Clips the top risk-badge border-radius cleanly  */
+
+      /* Hidden state */
+      display:        none;
+
+      /* Fade-in animation — defined in keyframes below */
+      animation: fadeIn 0.25s ease forwards;
+      /*
+        forwards: the element holds the final keyframe state after the
+        animation completes (opacity: 1), rather than snapping back.
+      */
+    }
+
+    /* The card is shown by adding the .visible class via JavaScript */
+    #result-card.visible {
+      display: block;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to   { opacity: 1; transform: translateY(0);   }
+      /*
+        A 6px upward drift during fade-in gives the card a sense of arrival
+        without feeling cartoonish. The Y movement is small enough that users
+        with reduced-motion preferences won't notice it as jarring.
+      */
+    }
+
+    /* Respect the OS-level "reduce motion" accessibility preference */
+    @media (prefers-reduced-motion: reduce) {
+      #result-card { animation: none; }
+    }
+
+    /* ── SECTION H: Risk badge ─────────────────────────────────────────────────
+       THE SIGNATURE ELEMENT — large, colour-coded, left-bordered verdict block.
+       This is the one place the design makes noise; everything else is quiet.
+    ─────────────────────────────────────────────────────────────────────────── */
+
+    .risk-badge {
+      display:      flex;
+      align-items:  center;
+      gap:          var(--sp-3);
+      padding:      var(--sp-3);
+      border-bottom: 1px solid var(--border);
+      border-left:  4px solid transparent; /* Colour set dynamically by JS      */
+    }
+
+    .risk-badge .badge-label {
+      font-family:    var(--font-mono);
+      font-size:      0.65rem;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color:          var(--text-secondary);
+      line-height:    1;
+    }
+
+    .risk-badge .badge-value {
+      font-family: var(--font-mono);
+      font-size:   2rem;
+      font-weight: 600;
+      line-height: 1;
+      /*
+        Large, monospace, coloured text for the risk label.
+        This is the number/word the analyst reads first — it should dominate.
+      */
+    }
+
+    .risk-badge .badge-score {
+      font-family: var(--font-mono);
+      font-size:   0.8rem;
+      color:       var(--text-secondary);
+      margin-top:  4px;
+    }
+
+    /* Pulse animation for CRITICAL — draws the eye to the most severe verdict */
+    @keyframes pulse-critical {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: 0.65; }
+    }
+
+    .risk-badge.risk-critical .badge-value {
+      animation: pulse-critical 1.8s ease-in-out infinite;
+    }
+
+    /* ── SECTION I: Result fields (the four data rows) ─────────────────────────
+       Each field is a label + value pair separated by a hairline.
+    ─────────────────────────────────────────────────────────────────────────── */
+
+    .result-fields {
+      padding: var(--sp-2) var(--sp-3);
+    }
+
+    .result-field {
+      display:        grid;
+      grid-template-columns: 160px 1fr;
+      /*
+        Two-column grid: fixed 160px for the label, the rest for the value.
+        All labels align to the same right edge regardless of length.
+      */
+      align-items:    baseline;
+      padding:        12px 0;
+      border-bottom:  1px solid var(--border);
+      gap:            var(--sp-2);
+    }
+
+    .result-field:last-child {
+      border-bottom: none; /* No trailing hairline after the last row          */
+    }
+
+    .result-field .field-label {
+      font-size:      0.72rem;
+      font-weight:    500;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color:          var(--text-secondary);
+      white-space:    nowrap; /* Prevents labels from wrapping to two lines     */
+    }
+
+    .result-field .field-value {
+      font-family: var(--font-mono);
+      font-size:   0.85rem;
+      color:       var(--text-mono);
+      word-break:  break-word;
+      /*
+        break-word prevents long reasoning strings from overflowing the card
+        on narrow screens.
+      */
+    }
+
+    /* Input type value gets a subtle coloured tag style */
+    .field-value.tag {
+      display:         inline-block;
+      padding:         2px 8px;
+      background:      rgba(245, 166, 35, 0.12); /* Translucent amber tint      */
+      border:          1px solid rgba(245, 166, 35, 0.3);
+      border-radius:   2px;
+      color:           var(--amber);
+      text-transform:  uppercase;
+      letter-spacing:  0.1em;
+      font-size:       0.75rem;
+    }
+
+    /* Confidence bar — visual representation of the router's confidence score */
+    .confidence-bar-wrap {
+      display:     flex;
+      align-items: center;
+      gap:         var(--sp-1);
+    }
+
+    .confidence-bar {
+      flex:         1;
+      height:       4px;
+      background:   var(--border);
+      border-radius: 2px;
+      overflow:     hidden;
+    }
+
+    .confidence-bar-fill {
+      height:       100%;
+      background:   var(--amber);
+      border-radius: 2px;
+      transition:   width 0.4s ease;
+      /*
+        Animated fill — the bar grows to its width value when the card appears.
+        The transition is on width; JS sets the inline style width after
+        adding .visible to the card, giving the animation time to run.
+      */
+    }
+
+    .confidence-pct {
+      font-family: var(--font-mono);
+      font-size:   0.8rem;
+      color:       var(--text-mono);
+      white-space: nowrap;
+      min-width:   36px;       /* Prevents layout shift between "9%" and "100%" */
+      text-align:  right;
+    }
+
+    /* Reasoning text gets slightly larger line-height for readability */
+    .field-value.reasoning {
+      line-height: 1.65;
+      color:       var(--text-primary);
+      font-family: var(--font-ui);   /* Prose — back to the UI font, not mono    */
+      font-size:   0.875rem;
+    }
+
+    /* ── SECTION J: Error state ────────────────────────────────────────────────
+       Shown instead of the result card when the API returns an error.
+    ─────────────────────────────────────────────────────────────────────────── */
+
+    #error-card {
+      display:       none;
+      margin-top:    var(--sp-3);
+      padding:       var(--sp-2) var(--sp-3);
+      border:        1px solid #7f1d1d;     /* Dark red border                   */
+      border-left:   4px solid #f87171;     /* Bright red accent                 */
+      border-radius: var(--radius);
+      background:    rgba(127, 29, 29, 0.15);
+    }
+
+    #error-card.visible {
+      display: block;
+    }
+
+    #error-card .error-title {
+      font-family:    var(--font-mono);
+      font-size:      0.7rem;
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      color:          #f87171;
+      margin-bottom:  6px;
+    }
+
+    #error-card .error-body {
+      font-size:  0.85rem;
+      color:      var(--text-primary);
+      word-break: break-word;
+    }
+
+    /* ── SECTION K: Footer ─────────────────────────────────────────────────────
+       Minimal — a version label. Not a marketing footer.
+    ─────────────────────────────────────────────────────────────────────────── */
+
+    .site-footer {
+      margin-top:   var(--sp-6);
+      padding-top:  var(--sp-2);
+      border-top:   1px solid var(--border);
+      font-family:  var(--font-mono);
+      font-size:    0.7rem;
+      color:        var(--text-secondary);
+      display:      flex;
+      justify-content: space-between;
+      align-items:  center;
+    }
+
+    /* ── SECTION L: Responsive adjustments ─────────────────────────────────────
+       On narrow screens, collapse the two-column field grid to a single column.
+    ─────────────────────────────────────────────────────────────────────────── */
+
+    @media (max-width: 480px) {
+
+      .result-field {
+        grid-template-columns: 1fr;  /* Stack label above value on mobile       */
+        gap:                   4px;
+      }
+
+      .risk-badge .badge-value {
+        font-size: 1.5rem;           /* Scale down the large risk label on mobile */
+      }
+
+      .site-footer {
+        flex-direction: column;
+        gap:            var(--sp-1);
+        text-align:     center;
+      }
+    }
+    /* ── File upload section ────────────────────────────────────────────────────
+      Sits below the textarea/button block and above the result card.
+      The file row lays out picker + button side by side on wide screens,
+      and stacks them on narrow ones.
+    ─────────────────────────────────────────────────────────────────────────── */
+
+    .upload-section {
+    margin-top: var(--sp-3);
+    /* Separates the upload section visually from the textarea/Analyse button
+        above it without needing an extra divider element. */
+    }
+
+    .upload-divider {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    margin-bottom: var(--sp-2);
+    /* Flex row: thin rule — label — thin rule.
+        The two .upload-divider-line children stretch to fill remaining space. */
+    }
+
+    .upload-divider-line {
+    flex: 1;
+    height: 1px;
+    background: var(--border);
+    /* A hairline rule on each side of the label — visually separates the two
+        input modes (text paste vs file upload) without heavy decoration. */
+    }
+
+    .upload-divider-label {
+    font-family:    var(--font-mono);
+    font-size:      0.65rem;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color:          var(--text-secondary);
+    white-space:    nowrap;
+    /* "OR UPLOAD A FILE" reads like a terminal section header. */
+    }
+
+    .upload-row {
+    display: flex;
+    gap: var(--sp-2);
+    align-items: stretch;
+    /* Picker and button sit side by side at the same height. */
+    }
+
+    /* The real <input type="file"> is visually hidden — we trigger it from a
+      styled <label> so the file picker matches the rest of the dark theme.
+      The input must remain in the DOM (not display:none) so it participates
+      in form submission; we use opacity + position tricks instead. */
+    #file-input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+    /* position:absolute + 1×1px + opacity:0 removes it from visual flow
+        while keeping it accessible to the browser's file-picker mechanism. */
+    }
+
+    .file-picker-label {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+    padding: 11px var(--sp-2);
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    cursor: pointer;
+    transition: border-color 0.15s ease;
+    min-width: 0;
+    /* min-width:0 allows the label to shrink below its content width when
+        the filename is long — the text truncation handles overflow. */
+    }
+
+    .file-picker-label:hover {
+    border-color: var(--border-focus);
+    /* Amber border on hover — matches the textarea focus treatment. */
+    }
+
+    .file-picker-label:has(~ #file-input:focus-visible) {
+    outline: 2px solid var(--amber);
+    outline-offset: 2px;
+    /* :has() selects the label when the hidden input has keyboard focus —
+        preserves keyboard accessibility without duplicating focus logic. */
+    }
+
+    .file-picker-icon {
+    font-size: 0.9rem;
+    flex-shrink: 0;
+    /* flex-shrink:0 prevents the icon from being squeezed when the filename
+        is long. */
+    }
+
+    .file-picker-text {
+    font-family:   var(--font-mono);
+    font-size:     0.8rem;
+    color:         var(--text-secondary);
+    white-space:   nowrap;
+    overflow:      hidden;
+    text-overflow: ellipsis;
+    /* Truncates long filenames with "…" rather than overflowing the label.
+        white-space:nowrap is required for text-overflow to fire. */
+    }
+
+    .file-picker-text.has-file {
+    color: var(--text-primary);
+    /* Once a file is chosen the filename turns to the primary (brighter)
+        text colour so the analyst can confirm what they selected. */
+    }
+
+    #upload-btn {
+    padding:        11px var(--sp-3);
+    background:     transparent;
+    color:          var(--amber);
+    font-family:    var(--font-mono);
+    font-size:      0.85rem;
+    font-weight:    600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    border:         1px solid var(--amber);
+    border-radius:  var(--radius);
+    cursor:         pointer;
+    white-space:    nowrap;
+    transition:     background 0.15s ease, color 0.15s ease;
+    /* Ghost button — amber outline only. Contrasts with the solid amber
+        Analyse button above so the two actions feel visually distinct. */
+    }
+
+    #upload-btn:hover {
+    background: rgba(245, 166, 35, 0.12);
+    /* Translucent amber fill on hover — same tint used for the tag chip. */
+    }
+
+    #upload-btn:active {
+    transform: translateY(1px);
+    }
+
+    #upload-btn:disabled {
+    opacity: 0.4;
+    cursor:  not-allowed;
+    }
+
+    #upload-btn:focus-visible {
+    outline: 2px solid var(--amber);
+    outline-offset: 3px;
+    }
+
+    /* Filename row displayed below the result card when an upload has been
+      processed. Shows the source filename so the analyst can correlate the
+      result back to the file they submitted. */
+    .filename-field {
+    /* Inherits .result-field grid layout — no extra styles needed.
+        Added here as a comment anchor so you can find it quickly. */
+    }
+
+    /* Responsive: stack picker + button on very narrow screens */
+    @media (max-width: 480px) {
+    .upload-row {
+      flex-direction: column;
+      /* On mobile the picker takes full width and the button sits below it. */
+    }
+    #upload-btn {
+      width: 100%;
+    }
+    }
+    /* ══════════════════════════════════════════════════════════════════
+    RESULT CARD IMPROVEMENTS
+    ══════════════════════════════════════════════════════════════════ */
+
+  /* ── Updated risk colours ─────────────────────────────────────────
+    Replaces the previous four --risk-* variables in :root.
+    Paste these four lines over the existing colour entries in :root,
+    or add them here — the cascade means the last declaration wins.
+  ────────────────────────────────────────────────────────────────── */
+  :root {
+    --risk-low:      #4ade80;   /* Green  — unchanged                 */
+    --risk-medium:   #fbbf24;   /* Yellow — unchanged                 */
+    --risk-high:     #fb923c;   /* Orange — was red-ish, now orange   */
+    --risk-critical: #ef4444;   /* Red    — distinct from high        */
+  }
+
+  /* ── Loading spinner overlay ──────────────────────────────────────
+    Sits above the button, replacing its text content while fetching.
+    The spinner is a pure CSS border animation — no images, no SVG.
+  ────────────────────────────────────────────────────────────────── */
+  .spinner {
+    display: none;               /* Hidden by default                 */
+    width:  18px;
+    height: 18px;
+    border: 2px solid rgba(13, 15, 20, 0.3);
+    /* Semi-transparent dark ring — the "track" of the spinner        */
+    border-top-color: #0d0f14;
+    /* Solid dark segment — the "head" that rotates                   */
+    border-radius: 50%;          /* Makes the box a circle            */
+    animation: spin 0.7s linear infinite;
+    /* spin is defined below; linear keeps a steady rotation speed    */
+    flex-shrink: 0;
+  }
+
+  @keyframes spin {
+    to { transform: rotate(360deg); }
+    /* A single keyframe at 100% is enough — CSS interpolates from
+      the element's current transform (none = 0deg) to 360deg.       */
+  }
+
+  /* When the button is loading, show the spinner and hide the label */
+  #analyse-btn.loading .spinner,
+  #upload-btn.loading .spinner {
+    display: block;
+  }
+
+  #analyse-btn.loading .btn-label,
+  #upload-btn.loading .btn-label {
+    display: none;
+    /* Hiding the label while the spinner shows keeps button width
+      stable — the spinner is 18px and the label was ~18px tall,
+      so there is no layout shift.                                    */
+  }
+
+  /* Flex container inside the button so spinner + label sit inline   */
+  #analyse-btn,
+  #upload-btn {
+    display:         flex;
+    align-items:     center;
+    justify-content: center;
+    gap:             8px;
+  }
+
+  /* ── Gemini enrichment section (threat_type / explanation / mitigation) ──
+    Shown below the existing four data rows when Gemini data is present.
+    A top border visually separates the offline scores from the AI enrichment.
+  ────────────────────────────────────────────────────────────────── */
+  .gemini-section {
+    padding:     var(--sp-2) var(--sp-3) var(--sp-3);
+    border-top:  1px solid var(--border);
+    display:     none;           /* Hidden until Gemini data arrives  */
+  }
+
+  .gemini-section.visible {
+    display: block;
+  }
+
+  .gemini-section-title {
+    font-family:    var(--font-mono);
+    font-size:      0.65rem;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color:          var(--amber);
+    margin-bottom:  var(--sp-2);
+  }
+
+  /* Each sub-block (threat type / explanation / mitigation) */
+  .gemini-block {
+    margin-bottom: var(--sp-2);
+  }
+
+  .gemini-block:last-child {
+    margin-bottom: 0;
+  }
+
+  .gemini-label {
+    font-size:      0.72rem;
+    font-weight:    500;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color:          var(--text-secondary);
+    margin-bottom:  6px;
+  }
+
+  .gemini-value {
+    font-family: var(--font-ui);
+    font-size:   0.875rem;
+    color:       var(--text-primary);
+    line-height: 1.65;
+  }
+
+  .gemini-value.threat-type {
+    font-family:  var(--font-mono);
+    font-size:    1rem;
+    font-weight:  600;
+    /* Threat type is a short label — make it stand out from prose    */
+  }
+
+  /* ── Mitigation numbered list ────────────────────────────────────
+    The API returns a plain string "1. step one\n2. step two".
+    JavaScript splits it into <li> elements inside this <ol>.
+  ────────────────────────────────────────────────────────────────── */
+  .mitigation-list {
+    list-style:    none;         /* We draw our own counter           */
+    padding:       0;
+    margin:        0;
+    display:       flex;
+    flex-direction: column;
+    gap:           10px;         /* Breathing room between steps      */
+  }
+
+  .mitigation-list li {
+    display:     grid;
+    grid-template-columns: 24px 1fr;
+    /* Fixed 24px column for the number, remaining space for text     */
+    gap:         8px;
+    align-items: start;
+    font-size:   0.875rem;
+    line-height: 1.6;
+    color:       var(--text-primary);
+  }
+
+  .mitigation-list li .step-num {
+    font-family:  var(--font-mono);
+    font-size:    0.75rem;
+    font-weight:  600;
+    color:        var(--amber);
+    padding-top:  2px;           /* Aligns the number with the first text line  */
+    user-select:  none;          /* The number is decorative — skip in selection */
+  }
+
+  /* ── Improved spacing for result-field rows ──────────────────────
+    Attack Explanation and Mitigation are longer content — give them
+    more vertical padding so they don't feel crowded.
+  ────────────────────────────────────────────────────────────────── */
+  .result-field.field-tall {
+    align-items: start;
+    /* Override baseline alignment — long text needs top alignment    */
+    padding-top:    16px;
+    padding-bottom: 16px;
+  }
+
+  .result-field.field-tall .field-label {
+    padding-top: 3px;
+    /* Nudge label down to align with the first line of longer text   */
+  }
+
+  /* ── Risk badge background tint ─────────────────────────────────
+    A very subtle translucent fill behind the badge that echoes the
+    risk colour without overpowering the dark theme.
+  ────────────────────────────────────────────────────────────────── */
+  .risk-badge {
+    background: var(--risk-badge-tint, transparent);
+    transition: background 0.3s ease;
+  }
+
+  /* These classes are added by JS alongside risk-{label} */
+  .risk-badge.risk-low      { --risk-badge-tint: rgba( 74, 222, 128, 0.06); }
+  .risk-badge.risk-medium   { --risk-badge-tint: rgba(251, 191,  36, 0.06); }
+  .risk-badge.risk-high     { --risk-badge-tint: rgba(251, 146,  60, 0.07); }
+  .risk-badge.risk-critical { --risk-badge-tint: rgba(239,  68,  68, 0.08); }
+  </style>
+</head>
+
+
+<!-- ═══════════════════════════════════════════════════════════════════════════
+     BODY — semantic HTML shell
+     ═══════════════════════════════════════════════════════════════════════════ -->
+<body>
+
+  <!-- ── Page wrapper — max-width centred column ──────────────────────────── -->
+  <div class="page-wrapper">
+
+    <!-- ── SECTION 1: Header ──────────────────────────────────────────────── -->
+    <!--
+      The eyebrow ("SYS:: ...") sets the terminal/tool register immediately.
+      h1 is the page's single heading — only one h1 per page for accessibility.
+    -->
+    <header class="site-header">
+      <div class="eyebrow">SYS:: ANALYST_AGENT &mdash; v0</div>
+      <h1>Security Analyst Agent</h1>
+      <p class="subtitle">
+        Paste a raw email, URL, or log entry. The agent will classify and score it.
+      </p>
+    </header>
+
+
+    <!-- ── SECTION 2: Input form ──────────────────────────────────────────── -->
+    <!--
+      Not a <form> element — we handle submission via JavaScript fetch(),
+      so there's no default browser form submit to suppress.
+      Using a <div> with explicit label/input avoids that.
+    -->
+    <div class="input-section">
+      <label class="input-label" for="input-textarea">Input</label>
+      <textarea
+        id="input-textarea"
+        spellcheck="false"
+        autocomplete="off"
+        autocorrect="off"
+        autocapitalize="off"
+        placeholder="Paste an email, URL, or log block here…"
+        aria-label="Security input to analyse"
+      ></textarea>
+      <!--
+        spellcheck="false"  — security logs contain intentional "misspellings"
+                              (SQL injection, domain names). We don't want red
+                              squiggles all over the input.
+        autocomplete="off"  — prevent the browser from suggesting previous inputs.
+        aria-label          — accessible name for screen reader users who may not
+                              see the visual label above.
+      -->
+    </div>
+
+
+    <!-- ── SECTION 3: Analyse button ──────────────────────────────────────── -->
+    <button id="analyse-btn" type="button" aria-live="polite">
+      <span class="spinner" aria-hidden="true"></span>
+      <span class="btn-label">Analyse</span>
+    </button>
+    <!--
+      type="button" prevents any default form submission behaviour.
+      aria-live="polite" tells screen readers to announce button text
+      changes (e.g. "Analysing…") without interrupting other announcements.
+    -->
+    <!-- ── File upload section ──────────────────────────────────────────── -->
+    <!--
+      Two child elements:
+        .upload-divider  — "OR UPLOAD A FILE" rule with label
+        .upload-row      — hidden file input + styled label + Analyse File button
+    -->
+    <div class="upload-section">
+
+      <!-- Visual separator between the two input modes -->
+      <div class="upload-divider">
+        <div class="upload-divider-line"></div>
+        <span class="upload-divider-label">or upload a file</span>
+        <div class="upload-divider-line"></div>
+      </div>
+
+      <div class="upload-row">
+
+        <!-- The real file input — visually hidden, triggered by the label below.
+             accept=".txt,.log" restricts the OS file picker to those extensions
+             (the server validates independently — this is a UX hint only). -->
+        <input
+          type="file"
+          id="file-input"
+          accept=".txt,.log"
+          aria-label="Choose a .txt or .log file to analyse"
+        >
+
+        <!-- Styled label that acts as the visible file picker button.
+             for="file-input" means clicking this label opens the OS picker
+             for the hidden #file-input element. -->
+        <label class="file-picker-label" for="file-input">
+          <span class="file-picker-icon">📄</span>
+          <span class="file-picker-text" id="file-picker-text">
+            Choose .txt or .log file…
+          </span>
+        </label>
+
+        <!-- Upload submit button — ghost style to differentiate from Analyse -->
+        <button id="upload-btn" type="button" aria-live="polite">
+          <span class="spinner" aria-hidden="true"></span>
+          <span class="btn-label">Analyse File</span>
+        </button>
+
+      </div><!-- /.upload-row -->
+    </div><!-- /.upload-section -->
+
+    <!-- ── SECTION 4: Error card ───────────────────────────────────────────── -->
+    <!--
+      Hidden by default (display:none in CSS).
+      Shown by JavaScript when the API returns an error.
+      Sits above the result card so errors are immediately visible.
+    -->
+    <div id="error-card" role="alert" aria-live="assertive">
+      <!--
+        role="alert" causes screen readers to announce the card's content
+        immediately when it becomes visible — important for error states.
+        aria-live="assertive" interrupts any current announcement.
+      -->
+      <div class="error-title">Error</div>
+      <div class="error-body" id="error-message"></div>
+    </div>
+
+
+    <!-- ── SECTION 5: Result card ──────────────────────────────────────────── -->
+    <!--
+      Hidden by default (display:none in CSS).
+      Shown by JavaScript after a successful API response.
+      Structure: risk badge (signature element) + four data rows.
+    -->
+    <div id="result-card" role="region" aria-label="Analysis result" aria-live="polite">
+
+      <!-- Risk badge — the signature element -->
+      <!--
+        id="risk-badge"  : JavaScript sets the border-left colour and
+                           the .risk-{label} class for the pulse animation.
+      -->
+      <div class="risk-badge" id="risk-badge">
+        <div>
+          <div class="badge-label">Risk Level</div>
+          <div class="badge-value" id="badge-label-value">—</div>
+          <div class="badge-score" id="badge-score-value">score: —</div>
+        </div>
+      </div>
+
+      <!-- Data rows -->
+      <div class="result-fields">
+        <!-- Row 0: Filename — only populated after a file upload.
+             Hidden when empty; shown and filled by JavaScript. -->
+        <div class="result-field filename-field" id="filename-field" style="display:none">
+          <span class="field-label">Filename</span>
+          <span class="field-value" id="field-filename">—</span>
+        </div>
+
+        <!-- Row 1: Input type -->
+        <div class="result-field">
+            <span class="field-label">Input Type</span>
+            <span class="field-value" id="field-input-type">—</span>
+        </div>
+
+        <!-- Row 2: Confidence — shown as a progress bar + percentage -->
+        <div class="result-field">
+          <span class="field-label">Confidence</span>
+          <div class="field-value">
+            <div class="confidence-bar-wrap">
+              <div class="confidence-bar">
+                <div class="confidence-bar-fill" id="confidence-fill" style="width: 0%"></div>
+              </div>
+              <span class="confidence-pct" id="confidence-pct">—</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Row 3: Risk score (numeric) -->
+        <div class="result-field">
+          <span class="field-label">Risk Score</span>
+          <span class="field-value" id="field-risk-score">—</span>
+        </div>
+
+        <!-- Row 4: Reasoning (prose) -->
+        <div class="result-field">
+          <span class="field-label">Reasoning</span>
+          <span class="field-value reasoning" id="field-reasoning">—</span>
+        </div>
+        <div class="result-field">
+          <span class="field-label">Threat Type</span>
+          <span class="field-value" id="field-threat-type">—</span>
+        </div>
+
+        <div class="result-field">
+          <span class="field-label">Attack Explanation</span>
+          <span class="field-value reasoning" id="field-attack-explanation">—</span>
+        </div>
+
+        <div class="result-field">
+          <span class="field-label">Mitigation</span>
+          <span class="field-value reasoning" id="field-mitigation">—</span>
+        </div>
+
+      </div><!-- /.result-fields -->
+
+
+      <!-- Gemini AI enrichment — hidden until JS populates it -->
+      <div class="gemini-section" id="gemini-section">
+
+        <div class="gemini-section-title">AI Enrichment — Gemini 2.5 Flash</div>
+
+        <!-- Threat type -->
+        <div class="gemini-block">
+          <div class="gemini-label">Threat Type</div>
+          <div class="gemini-value threat-type" id="gemini-threat-type">—</div>
+        </div>
+
+        <!-- Attack explanation -->
+        <div class="gemini-block">
+          <div class="gemini-label">Attack Explanation</div>
+          <div class="gemini-value" id="gemini-explanation">—</div>
+        </div>
+
+        <!-- Mitigation steps — populated as <li> elements by JS -->
+        <div class="gemini-block">
+          <div class="gemini-label">Mitigation Steps</div>
+          <ol class="mitigation-list" id="mitigation-list"></ol>
+        </div>
+
+      </div><!-- /#gemini-section -->
+
+    
+    </div><!-- /#result-card -->
+
+
+    <!-- ── SECTION 6: Footer ───────────────────────────────────────────────── -->
+    <footer class="site-footer">
+      <span>AI Security Analyst Agent</span>
+      <span>v0 &mdash; offline &middot; no database &middot; no auth</span>
+    </footer>
+
+  </div><!-- /.page-wrapper -->
+
+
+<!-- ═══════════════════════════════════════════════════════════════════════════
+     SCRIPT — all JavaScript in one <script> block at the end of <body>
+     Placing scripts here means the HTML is parsed and the DOM is ready
+     before any JavaScript runs — no need for DOMContentLoaded wrappers.
+     ═══════════════════════════════════════════════════════════════════════════ -->
+<script>
+
+  /*
+   * SECTION A — Element references
+   * ─────────────────────────────────────────────────────────────────────────
+   * Cache every DOM element we'll touch into named constants.
+   * querySelector/getElementById is called once here, not on every event.
+   * This is a micro-optimisation but also makes the code easier to read:
+   * later functions refer to names, not selector strings.
+   */
+
+  const textarea       = document.getElementById('input-textarea');
+  const analyseBtn     = document.getElementById('analyse-btn');
+  const resultCard     = document.getElementById('result-card');
+  const errorCard      = document.getElementById('error-card');
+  const errorMessage   = document.getElementById('error-message');
+
+  // Risk badge elements
+  const riskBadge      = document.getElementById('risk-badge');
+  const badgeLabelVal  = document.getElementById('badge-label-value');
+  const badgeScoreVal  = document.getElementById('badge-score-value');
+
+  // Data row elements
+  const fieldInputType = document.getElementById('field-input-type');
+  const confidenceFill = document.getElementById('confidence-fill');
+  const confidencePct  = document.getElementById('confidence-pct');
+  const fieldRiskScore = document.getElementById('field-risk-score');
+  const fieldReasoning = document.getElementById('field-reasoning');
+  const fieldThreatType =document.getElementById('field-threat-type');
+  const fieldAttackExplanation =document.getElementById('field-attack-explanation');
+  const fieldMitigation =document.getElementById('field-mitigation');
+
+  /*
+   * SECTION B — Risk colour map
+   * ─────────────────────────────────────────────────────────────────────────
+   * Maps the API's risk_label strings to the CSS custom properties defined
+   * in the stylesheet.  Using getComputedStyle to read the CSS variable
+   * values means colours are defined exactly once — in the CSS :root block —
+   * and referenced everywhere else by name.
+   */
+
+  /**
+   * Returns the resolved hex colour for a given risk label.
+   * Reads directly from the CSS custom properties so the colour source
+   * of truth stays in the stylesheet, not duplicated in JavaScript.
+   *
+   * @param {string} label - "low" | "medium" | "high" | "critical"
+   * @returns {string} - resolved CSS colour value, e.g. "#4ade80"
+   */
+  function getRiskColour(label) {
+    const map = {
+      low:      '--risk-low',
+      medium:   '--risk-medium',
+      high:     '--risk-high',
+      critical: '--risk-critical',
+    };
+    const cssVar = map[label] || '--text-secondary';
+    // Fallback to muted text colour for unknown/null labels.
+
+    return getComputedStyle(document.documentElement)
+      .getPropertyValue(cssVar)
+      .trim();
+    /*
+     * getComputedStyle(document.documentElement) reads the styles applied
+     * to the <html> element — where :root properties live.
+     * .getPropertyValue('--risk-low') returns the string " #4ade80"
+     * .trim() removes the leading space.
+     */
+  }
+
+
+  /*
+   * SECTION C — State helpers: show/hide cards, set loading state
+   * ─────────────────────────────────────────────────────────────────────────
+   */
+
+  /**
+   * Hides both the result card and the error card, and clears any
+   * previous risk-level classes from the badge.
+   * Called before each new analysis to ensure a clean slate.
+   */
+  function resetCards() {
+    resultCard.classList.remove('visible');
+    errorCard.classList.remove('visible');
+
+    // Remove all risk-level classes so the pulse animation is cleared
+    // when moving from a critical to a low result.
+    riskBadge.classList.remove('risk-low', 'risk-medium', 'risk-high', 'risk-critical');
+  }
+
+  /**
+   * Puts the button into a loading state:
+   *   - Changes the label to an animated indicator.
+   *   - Disables the button to prevent duplicate submissions.
+   */
+  function setLoading(loading) {
+      analyseBtn.disabled = loading;
+
+      if (loading) {
+          analyseBtn.classList.add("loading");
+          analyseBtn.setAttribute("aria-busy", "true");
+      } else {
+          analyseBtn.classList.remove("loading");
+          analyseBtn.removeAttribute("aria-busy");
+      }
+  }
+
+  /**
+   * Displays a network or API error in the error card.
+   *
+   * @param {string} message - The error text to display.
+   */
+  function showError(message) {
+    errorMessage.textContent = message;
+    // .textContent is used (not .innerHTML) — never insert user-controlled
+    // or API-controlled strings as HTML; that would be an XSS vector.
+    errorCard.classList.add('visible');
+  }
+
+
+  /*
+   * SECTION D — Result renderer
+   * ─────────────────────────────────────────────────────────────────────────
+   * Accepts the parsed JSON object from POST /analyze and populates
+   * every DOM element in the result card.
+   *
+   * @param {Object} data - Parsed JSON response from the API.
+   * Expected shape:
+   *   {
+   *     input_type:  string,
+   *     confidence:  number (0.0–1.0),
+   *     risk_score:  number | null,
+   *     risk_label:  string | null,
+   *     reasoning:   string,
+   *   }
+   */
+  function renderResult(data) {
+
+    // ── Input type ────────────────────────────────────────────────────────
+    const inputType = (data.input_type || 'unknown').toLowerCase();
+    fieldInputType.textContent = '';
+    // Clear previous content before inserting new.
+
+    const typeTag = document.createElement('span');
+    typeTag.classList.add('tag');
+    typeTag.textContent = inputType.toUpperCase();
+    // A <span class="tag"> gets the amber tag styling from the CSS.
+    fieldInputType.appendChild(typeTag);
+
+    // ── Confidence ────────────────────────────────────────────────────────
+    const conf = typeof data.confidence === 'number' ? data.confidence : 0;
+    const pct  = Math.round(conf * 100);
+    // Math.round converts 0.927 → 93 (percent, whole number).
+
+    confidencePct.textContent = `${pct}%`;
+
+    // The bar fill width is set to 0% initially (in the HTML inline style).
+    // Setting it here — after the card is about to become visible —
+    // allows the CSS transition (width 0.4s ease) to animate the bar growing.
+    // A small setTimeout ensures the transition runs after the card appears.
+    setTimeout(() => {
+      confidenceFill.style.width = `${pct}%`;
+    }, 30);
+    /*
+     * 30ms delay: without this, the browser may batch the display:block
+     * and the width change into a single paint, skipping the animation.
+     * 30ms is imperceptible to humans but enough for a separate paint frame.
+     */
+
+    // ── Risk score ────────────────────────────────────────────────────────
+    const score = typeof data.risk_score === 'number' ? data.risk_score : null;
+    fieldRiskScore.textContent = score !== null
+      ? score.toFixed(2)     // "0.85" — always two decimal places
+      : 'N/A';               // For "unknown" input_type results.
+
+    // ── Risk label and badge ──────────────────────────────────────────────
+    const label = (data.risk_label || 'unknown').toLowerCase();
+
+    badgeLabelVal.textContent = label.toUpperCase();
+    badgeScoreVal.textContent = score !== null ? `score: ${score.toFixed(2)}` : '';
+
+    // Set the badge colour (text + border) from the CSS custom property.
+    const colour = getRiskColour(label);
+    badgeLabelVal.style.color   = colour;
+    riskBadge.style.borderLeftColor = colour;
+    // The left border is the visual anchor of the signature element.
+
+    // Add the risk class so CRITICAL gets its pulse animation.
+    riskBadge.classList.add(`risk-${label}`);
+
+    // ── Reasoning ─────────────────────────────────────────────────────────
+    fieldReasoning.textContent = data.reasoning || 'No reasoning provided.';
+    // .textContent prevents HTML injection from API response text.
+    fieldThreatType.textContent = data.threat_type || 'N/A';
+    fieldAttackExplanation.textContent = data.attack_explanation || 'N/A';
+    fieldMitigation.innerHTML = (data.mitigation || 'N/A')
+    .replace(/(\d+\.)/g, '<br>$1')
+    .trim();
+
+    // ── Show the card ─────────────────────────────────────────────────────
+    resultCard.classList.add('visible');
+    /*
+     * Adding .visible changes display from 'none' to 'block' (via CSS),
+     * which triggers the fadeIn animation defined in @keyframes fadeIn.
+     */
+
+    // Smooth-scroll to the result card so the analyst doesn't have to
+    // look for it after a long textarea of input.
+    resultCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    /*
+     * block: 'nearest' scrolls the minimum amount necessary —
+     * if the card is already visible, it doesn't scroll at all.
+     */
+  }
+
+
+  /*
+   * SECTION E — Main fetch handler
+   * ─────────────────────────────────────────────────────────────────────────
+   * Called when the analyst clicks "Analyse".
+   * Validates input locally, then POSTs to /analyze and renders the result.
+   */
+
+  async function runAnalysis() {
+    /*
+     * async function — lets us use `await` inside it.
+     * await pauses execution of this function until the Promise resolves,
+     * without blocking the browser's main thread (the UI stays responsive).
+     */
+
+    const raw = textarea.value.trim();
+    // .value gets the current text from the textarea.
+    // .trim() removes leading/trailing whitespace.
+
+    // ── Client-side validation ────────────────────────────────────────────
+    if (!raw) {
+      // Don't hit the server for empty input — give immediate feedback.
+      resetCards();
+      showError('Input is empty. Paste an email, URL, or log entry first.');
+      return;
+    }
+
+    // ── Prepare UI for loading ────────────────────────────────────────────
+    resetCards();        // Hide any previous result or error.
+    setLoading(true);    // Disable button, update label.
+
+    // ── Fetch ─────────────────────────────────────────────────────────────
+    try {
+      const response = await fetch('/analyze', {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ input: raw }),
+        /*
+         * JSON.stringify converts the JS object to a JSON string:
+         *   { input: raw }  →  '{"input":"..."}'
+         * The Content-Type header tells Flask to parse the body as JSON.
+         */
+      });
+
+      // ── Parse JSON body ────────────────────────────────────────────────
+      let data;
+      try {
+        data = await response.json();
+        /*
+         * response.json() reads the response body and parses it as JSON.
+         * This can throw if the server returned non-JSON (e.g. an HTML
+         * error page from a misconfigured server).
+         */
+      } catch (parseErr) {
+        showError(
+          `Server returned a non-JSON response (HTTP ${response.status}). ` +
+          'Is Flask running? Check the terminal for errors.'
+        );
+        return;
+      }
+
+      // ── Handle HTTP error status codes ─────────────────────────────────
+      if (!response.ok) {
+        /*
+         * response.ok is true for 2xx status codes, false for 4xx/5xx.
+         * We check this AFTER parsing JSON so we can extract the error
+         * message from the body (our _error() helper always includes one).
+         */
+        const msg = data.message || `HTTP ${response.status} error.`;
+        showError(msg);
+        return;
+      }
+
+      // ── Render the successful result ───────────────────────────────────
+      renderResult(data);
+
+    } catch (networkErr) {
+      /*
+       * fetch() itself throws a TypeError if:
+       *   - The server is not running (connection refused).
+       *   - There's a DNS failure.
+       *   - A CORS error occurs (not relevant here — same origin).
+       * This is distinct from HTTP 4xx/5xx errors, which fetch() resolves
+       * normally (it doesn't throw for those).
+       */
+      showError(
+        'Could not reach the server. ' +
+        'Make sure Flask is running: python app.py'
+      );
+
+    } finally {
+      /*
+       * The finally block runs whether the try succeeded, errored, or
+       * an inner return was hit.  This guarantees the button is always
+       * re-enabled, even if something unexpected happens mid-function.
+       */
+      setLoading(false);
+    }
+  }
+
+
+  /*
+   * SECTION F — Event listeners
+   * ─────────────────────────────────────────────────────────────────────────
+   */
+
+  // Button click — primary interaction
+  analyseBtn.addEventListener('click', runAnalysis);
+
+  // Keyboard shortcut: Ctrl+Enter or Cmd+Enter submits from the textarea.
+  // Analysts who live in terminals expect keyboard shortcuts.
+  textarea.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      /*
+       * e.ctrlKey  — true when Ctrl is held (Windows/Linux)
+       * e.metaKey  — true when Cmd is held (macOS)
+       * Checking both means the same shortcut works on all platforms.
+       */
+      e.preventDefault();
+      // preventDefault stops the keydown from inserting a newline
+      // before runAnalysis clears and re-uses the textarea.
+      runAnalysis();
+    }
+  });
+  /* ── FILE UPLOAD — additional element references ────────────────────────────
+   These are the new DOM nodes introduced in Block 2 and 3.
+   All existing references (textarea, analyseBtn, resultCard, etc.) remain
+   unchanged — we only add new ones here.
+─────────────────────────────────────────────────────────────────────────── */
+
+const fileInput      = document.getElementById('file-input');
+const filePickerText = document.getElementById('file-picker-text');
+const uploadBtn      = document.getElementById('upload-btn');
+const filenameField  = document.getElementById('filename-field');
+const fieldFilename  = document.getElementById('field-filename');
+
+
+/* ── FILE PICKER — live filename display ────────────────────────────────────
+   When the analyst picks a file, update the label text with the filename
+   and switch to the brighter primary text colour.
+─────────────────────────────────────────────────────────────────────────── */
+
+fileInput.addEventListener('change', function () {
+  if (fileInput.files.length > 0) {
+    const name = fileInput.files[0].name;
+    // fileInput.files is a FileList; index 0 is the selected file.
+    // .name is the basename with extension — no path, for privacy reasons
+    // (browsers deliberately strip directory info from File objects).
+
+    filePickerText.textContent = name;
+    filePickerText.classList.add('has-file');
+    // .has-file switches the text to var(--text-primary) via CSS.
+  } else {
+    // The analyst opened the picker and then cancelled — restore the placeholder.
+    filePickerText.textContent = 'Choose .txt or .log file…';
+    filePickerText.classList.remove('has-file');
+  }
+});
+
+
+/* ── UPLOAD LOADING STATE ────────────────────────────────────────────────────
+   Mirrors setLoading() for the text Analyse button, but targets uploadBtn.
+   Both buttons are disabled together so the analyst can't run two analyses
+   at the same time (one text, one file).
+─────────────────────────────────────────────────────────────────────────── */
+
+function setUploadLoading(loading) {
+    uploadBtn.disabled = loading;
+    analyseBtn.disabled = loading;
+
+    if (loading) {
+        uploadBtn.classList.add("loading");
+        uploadBtn.setAttribute("aria-busy", "true");
+    } else {
+        uploadBtn.classList.remove("loading");
+        uploadBtn.removeAttribute("aria-busy");
+    }
+}
+
+
+/* ── RENDER FILENAME ROW ─────────────────────────────────────────────────────
+   The filename row is hidden by default (style="display:none" in HTML).
+   After a file upload we show it; after a text analysis we hide it.
+   This keeps the result card layout consistent for both input modes.
+─────────────────────────────────────────────────────────────────────────── */
+
+function setFilenameRow(filename) {
+  if (filename) {
+    fieldFilename.textContent = filename;
+    filenameField.style.display = '';
+    // Setting display to '' (empty string) removes the inline style entirely,
+    // letting the element use its default CSS display value (block/grid row).
+  } else {
+    filenameField.style.display = 'none';
+    fieldFilename.textContent   = '—';
+    // Hide and reset when rendering a text-analysis result so the row doesn't
+    // linger from a previous file upload in the same session.
+  }
+}
+
+
+/* ── PATCH THE EXISTING renderResult() ──────────────────────────────────────
+   The existing renderResult(data) function doesn't know about the filename
+   row.  We wrap it: save a reference to the original, then replace it with
+   a version that also calls setFilenameRow().
+
+   This is the only change to existing behaviour — and it is purely additive:
+   the original function is called unchanged; we just do one extra thing after.
+─────────────────────────────────────────────────────────────────────────── */
+
+const _originalRenderResult = renderResult;
+// Save a reference to the original function before reassigning the name.
+
+renderResult = function (data) {
+  _originalRenderResult(data);
+  // Call the original function with the full data object — nothing changes
+  // in how it populates input_type, confidence, risk_score, etc.
+
+  setFilenameRow(data.filename || null);
+  // data.filename is present in /upload responses; absent in /analyze responses.
+  // Passing null hides the row for text-analysis results.
+};
+
+
+/* ── runUpload() — the file upload handler ───────────────────────────────────
+   Mirrors the structure of the existing runAnalysis() function exactly:
+     1. Validate locally.
+     2. Set loading state.
+     3. Build FormData and POST to /upload.
+     4. Parse JSON.
+     5. Handle errors.
+     6. Render result.
+     7. Reset loading state in finally.
+─────────────────────────────────────────────────────────────────────────── */
+
+async function runUpload() {
+
+  // ── Step 1: Local validation ──────────────────────────────────────────────
+
+  if (!fileInput.files || fileInput.files.length === 0) {
+    // The analyst clicked "Analyse File" without choosing a file first.
+    resetCards();
+    showError('No file selected. Click "Choose .txt or .log file…" first.');
+    return;
+  }
+
+  const file = fileInput.files[0];
+  // fileInput.files[0] is a File object (subclass of Blob).
+
+  const ext = file.name.split('.').pop().toLowerCase();
+  // .split('.') splits "access.log" → ["access", "log"].
+  // .pop() takes the last element → "log".
+  // .toLowerCase() normalises "LOG" → "log".
+  // Client-side check only — the server validates independently.
+
+  if (ext !== 'txt' && ext !== 'log') {
+    resetCards();
+    showError(`Unsupported file type ".${ext}". Only .txt and .log files are accepted.`);
+    return;
+  }
+
+  // ── Step 2: Set loading state ─────────────────────────────────────────────
+
+  resetCards();
+  setUploadLoading(true);
+
+  // ── Step 3: Build FormData and POST ──────────────────────────────────────
+
+  const formData = new FormData();
+  formData.append('file', file);
+  // FormData.append('file', file) attaches the File object under the field
+  // name "file" — matching the key the Flask view reads with request.files["file"].
+  // No Content-Type header is set manually: the browser sets it automatically to
+  // multipart/form-data and includes the correct boundary string.  Setting it
+  // manually would break the boundary and cause Flask to reject the upload.
+
+  try {
+    const response = await fetch('/upload', {
+      method: 'POST',
+      body:   formData,
+      // No 'Content-Type' header — see comment above.
+    });
+
+    // ── Step 4: Parse JSON body ─────────────────────────────────────────────
+
+    let data;
+    try {
+      data = await response.json();
+    } catch (parseErr) {
+      showError(
+        `Server returned a non-JSON response (HTTP ${response.status}). ` +
+        'Is Flask running? Check the terminal for errors.'
+      );
+      return;
+    }
+
+    // ── Step 5: Handle HTTP error status codes ──────────────────────────────
+
+    if (!response.ok) {
+      // response.ok is false for 4xx/5xx.  Our _error() helper always puts
+      // the message in data.message, so we can surface it directly.
+      showError(data.message || `Upload failed with HTTP ${response.status}.`);
+      return;
+    }
+
+    // ── Step 6: Render the result ───────────────────────────────────────────
+
+    renderResult(data);
+    // The patched renderResult() above will call setFilenameRow(data.filename)
+    // after the original rendering logic completes.
+
+  } catch (networkErr) {
+    // fetch() itself throws a TypeError when the server is unreachable.
+    showError(
+      'Could not reach the server. ' +
+      'Make sure Flask is running: python app.py'
+    );
+  } finally {
+    // Always re-enable buttons, even if an error or early return occurred.
+    setUploadLoading(false);
+  }
+}
+
+
+/* ── Event listener for the upload button ────────────────────────────────── */
+
+uploadBtn.addEventListener('click', runUpload);
+
+/* ── Also hide the filename row when a TEXT analysis runs ───────────────────
+   The existing analyseBtn click calls runAnalysis() → renderResult(data).
+   The patched renderResult handles this already (data.filename is undefined
+   so setFilenameRow(null) fires and hides the row).
+   No extra listener is needed — the patch covers it.
+─────────────────────────────────────────────────────────────────────────── */
+/* ══════════════════════════════════════════════════════════════════
+   RESULT CARD IMPROVEMENTS — additional JS
+   ══════════════════════════════════════════════════════════════════ */
+
+/* ── New element references ──────────────────────────────────────── */
+
+const geminiSection   = document.getElementById('gemini-section');
+const geminiThreatType = document.getElementById('gemini-threat-type');
+const geminiExplanation = document.getElementById('gemini-explanation');
+const mitigationList  = document.getElementById('mitigation-list');
+
+
+/* ── Patch setLoading() to drive the spinner ─────────────────────────
+   The existing setLoading() sets button.textContent directly, which
+   would overwrite our new <span> structure.  We replace it here.
+   The original is no longer referenced elsewhere, so we redefine it.
+────────────────────────────────────────────────────────────────── */
+setLoading = function (loading) {
+  analyseBtn.disabled = loading;
+
+  if (loading) {
+    analyseBtn.classList.add('loading');
+    analyseBtn.setAttribute('aria-busy', 'true');
+    /* aria-busy tells screen readers the button is processing      */
+  } else {
+    analyseBtn.classList.remove('loading');
+    analyseBtn.removeAttribute('aria-busy');
+  }
+};
+
+
+/* ── Patch setUploadLoading() the same way (if upload block exists) */
+if (typeof setUploadLoading !== 'undefined') {
+  /* Guard: only patch if the upload JS block was already added.
+     typeof check prevents a ReferenceError if it wasn't included.  */
+  setUploadLoading = function (loading) {
+    uploadBtn.disabled  = loading;
+    analyseBtn.disabled = loading;
+
+    if (loading) {
+      uploadBtn.classList.add('loading');
+      uploadBtn.setAttribute('aria-busy', 'true');
+    } else {
+      uploadBtn.classList.remove('loading');
+      uploadBtn.removeAttribute('aria-busy');
+    }
+  };
+}
+
+
+/* ── parseMitigationSteps() ─────────────────────────────────────────
+   The Gemini API returns mitigation as a single string like:
+     "1. Block the IP at the firewall.\n2. Enable fail2ban...\n3. ..."
+   This function splits it into an array of step strings, stripping
+   the leading "N." counter because we render our own <span class="step-num">.
+
+   Handles three common formats the model might produce:
+     A. "1. text"        — standard numbered list
+     B. "1) text"        — parenthesis variant
+     C. "- text" / "• text" — bullet fallback (model ignored numbering)
+
+   Returns string[] — one entry per step, empty strings removed.
+────────────────────────────────────────────────────────────────── */
+function parseMitigationSteps(text) {
+  if (!text || typeof text !== 'string') return [];
+
+  const lines = text.split('\n');
+  /* Split on newline first — each step is typically its own line.  */
+
+  const steps = [];
+
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) continue;             /* Skip blank lines            */
+
+    /* Strip leading counter: "1. ", "2) ", "- ", "• "             */
+    const clean = line
+      .replace(/^\d+[.)]\s*/, '')   /* "1. " or "1) "              */
+      .replace(/^[-•]\s*/,    '')   /* "- "  or "• "               */
+      .trim();
+
+    if (clean) steps.push(clean);
+  }
+
+  /* If the whole string had no newlines (model put it on one line),
+     try splitting on the pattern "2. " as a delimiter instead.     */
+  if (steps.length <= 1 && text.includes('. ')) {
+    const inline = text
+      .split(/\d+\.\s+/)            /* Split on "N. "              */
+      .map(s => s.trim())
+      .filter(Boolean);
+    if (inline.length > steps.length) return inline;
+  }
+
+  return steps;
+}
+
+
+/* ── renderMitigationList() ─────────────────────────────────────────
+   Converts the parsed steps array into <li> elements and inserts
+   them into #mitigation-list, replacing any previous content.
+────────────────────────────────────────────────────────────────── */
+function renderMitigationList(stepsText) {
+  mitigationList.innerHTML = '';
+  /* Clear any items from a previous analysis                       */
+
+  const steps = parseMitigationSteps(stepsText);
+
+  if (steps.length === 0) {
+    /* Fallback: render the raw text as a single item               */
+    const li = document.createElement('li');
+    li.textContent = stepsText || 'No mitigation steps provided.';
+    mitigationList.appendChild(li);
+    return;
+  }
+
+  steps.forEach(function (step, index) {
+    const li = document.createElement('li');
+    /* li gets two children: step number + step text                */
+
+    const numSpan = document.createElement('span');
+    numSpan.className   = 'step-num';
+    numSpan.textContent = `${index + 1}.`;
+    numSpan.setAttribute('aria-hidden', 'true');
+    /* aria-hidden: the visible number is decorative — the <li>
+       text already conveys the sequence to screen readers.         */
+
+    const textSpan = document.createElement('span');
+    textSpan.textContent = step;
+    /* .textContent, not .innerHTML — never insert API text as HTML */
+
+    li.appendChild(numSpan);
+    li.appendChild(textSpan);
+    mitigationList.appendChild(li);
+  });
+}
+
+
+/* ── renderGeminiSection() ──────────────────────────────────────────
+   Populates the Gemini enrichment block and makes it visible.
+   Called by the patched renderResult() below when data.detail
+   contains a "gemini" key.
+────────────────────────────────────────────────────────────────── */
+function renderGeminiSection(gemini) {
+  if (!gemini) {
+    geminiSection.classList.remove('visible');
+    return;
+  }
+
+  geminiThreatType.textContent  = gemini.threat_type        || '—';
+  geminiExplanation.textContent = gemini.attack_explanation || '—';
+  /* .textContent prevents XSS — API strings are never parsed as HTML */
+
+  renderMitigationList(gemini.mitigation || '');
+
+  geminiSection.classList.add('visible');
+}
+
+
+/* ── Patch renderResult() to drive the Gemini section ───────────────
+   The existing (possibly already once-patched) renderResult handles
+   the core four fields.  We wrap it again to also call renderGeminiSection.
+
+   We read the current value of renderResult (whatever it is after
+   previous patches) and save it before reassigning.
+────────────────────────────────────────────────────────────────── */
+const _prevRenderResult = renderResult;
+
+renderResult = function (data) {
+  _prevRenderResult(data);
+  /* Run all previously registered rendering logic first            */
+
+  /* Hide the Gemini section by default, then show if data exists   */
+  const geminiData = data.gemini || (data.detail && data.detail.gemini) || null;
+  /*
+   * Check three locations the API might place Gemini data:
+   *   data.gemini          — if app.py promotes it to the top level
+   *   data.detail.gemini   — if it's nested inside the full report
+   *   null                 — if this is an offline-only result
+   */
+  renderGeminiSection(geminiData);
+};
+
+
+/* ── Also reset the Gemini section when resetCards() is called ──────
+   resetCards() is called before every new analysis.  We patch it
+   to also hide the Gemini section so stale enrichment doesn't linger.
+────────────────────────────────────────────────────────────────── */
+const _prevResetCards = resetCards;
+
+resetCards = function () {
+  _prevResetCards();
+  geminiSection.classList.remove('visible');
+  mitigationList.innerHTML = '';
+};
+
+
+</script>
+
+</body>
+</html>
