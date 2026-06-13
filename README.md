@@ -1,15 +1,19 @@
 AI Security Analyst Agent
 
-Features:
-- Router Agent
-- Email Threat Analysis
-- URL Threat Analysis
-- Log Threat Analysis
+Features
+- Email threat analysis
+- URL threat analysis
+- Log threat analysis
+- File upload support
+- Gemini AI threat enrichment
+- Risk scoring
+- Mitigation recommendations
 
-Tech:
+Tech Stack
 - Python
-- Regex-based Detection
-- Agent Architecture
+- Flask
+- Gemini 2.5 Flash
+- HTML/CSS/JavaScript
 
 Run:
 python main.py
