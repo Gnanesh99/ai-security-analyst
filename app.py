@@ -250,6 +250,7 @@ def analyze():
     try:
         result = agent_fn(raw_input)
         try:
+            print("ABOUT TO CALL GEMINI")
             gemini_result = analyze_security_findings({
                 "input_type": input_type,
                 "risk_score": result["risk_score"],
@@ -257,6 +258,7 @@ def analyze():
                 "signals": result["signals"],
                 "raw_input": raw_input,
             })
+            print("GEMINI CALL SUCCESSFULL")
 
             result.update(gemini_result)
 
