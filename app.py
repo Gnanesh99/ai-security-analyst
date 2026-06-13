@@ -262,10 +262,14 @@ def analyze():
 
         except Exception as exc:
             print(f"Gemini Error: {exc}")
+            print("=" * 60)
+            print("GEMINI ERROR")
+            print(repr(exc))
+            print("=" * 60)
 
             result["threat_type"] = "Unknown"
-            result["attack_explanation"] = "Gemini analysis unavailable."
-            result["mitigation"] = "Review manually."
+            result["attack_explanation"] = f"Gemini failed: {exc}"
+            result["mitigation"] = "Review manually."   
         # agent_fn is one of: analyse_email, analyse_url, analyse_log.
         # All three accept the raw string and return a report dict.
     except ValueError as exc:
