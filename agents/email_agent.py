@@ -479,8 +479,18 @@ def analyse_email(raw_email: str) -> dict:
     # ── Build the human-readable explanation ──────────────────────────────────
     reasoning = _build_reasoning(urgency, links, credentials, risk_score, risk_label)
 
+    # ── Signals in the format the Gemini service expects ──────────────────────
+    signals = []
+    if urgency["count"]:
+        signals.append({"pass": "urgency", "detail": f"Urgency phrases: {', '.join(urgency['matches'])}", "sub_score": urgency["sub_score"]})
+    if links["flagged_count"]:
+        signals.append({"pass": "suspicious_links", "detail": f"Flagged links: {', '.join(u['url'] for u in links['flagged_urls'])}", "sub_score": links["sub_score"]})
+    if credentials["count"]:
+        signals.append({"pass": "credential_harvest", "detail": f"Credential requests: {', '.join(credentials['matches'])}", "sub_score": credentials["sub_score"]})
+
     # ── Assemble and return the final report dict ─────────────────────────────
     return {
+        "signals":            signals,
         "risk_score":         risk_score,
         "risk_label":         risk_label,
         "reasoning":          reasoning,
